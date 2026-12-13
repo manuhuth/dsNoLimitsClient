@@ -1,5 +1,5 @@
 ## Minimum dsNoLimits version the wire contract below is pinned to.
-.DSNOLIMITS_MIN_VERSION <- "0.0.5.9000"
+.DSNOLIMITS_MIN_VERSION <- "0.0.5.9001"
 
 #' @title Fit a nonlinear mixed-effects model across DataSHIELD servers
 #' @description Fits a NoLimits nonlinear mixed-effects model to longitudinal
@@ -96,9 +96,20 @@
 #'   function of the seed, the site and the subject, and the federated fit
 #'   reproduces the pooled one up to Monte-Carlo noise.
 #' @param max.rounds the L-BFGS-B iteration cap.
+#' @param factr the L-BFGS-B relative-reduction tolerance in units of machine
+#'   epsilon. Raise it (e.g. 1e9) when the objective carries numerical noise
+#'   above `factr * .Machine$double.eps * |loglik|`, which otherwise ends the
+#'   fit in a failed line search.
+#' @param restarts the number of L-BFGS-B restarts from the previous optimum. A
+#'   restart drops the curvature memory, which moves a fit stalled on a flat
+#'   ridge. Restarts stop once the objective improves by less than `restart.tol`.
+#' @param restart.tol the objective improvement below which restarts stop.
 #' @param newobj a character string, the server-side symbol the prepared model
 #'   is bound to. Re-using it lets a second fit with another estimator skip the
 #'   preparation round.
+#' @param evid.col,amt.col,rate.col,cmt.col optional names of the EVID, AMT,
+#'   RATE and CMT columns of a NONMEM-style event table, passed to the servers'
+#'   `DataModel`. `NULL` (the default) for data without dosing events.
 #' @param checks `TRUE` (the default) to verify the server package version on
 #'   every server before starting. Costs two requests per server.
 #' @param datasources a list of [DSI::DSConnection-class] objects obtained after
@@ -126,12 +137,14 @@ ds.nolimitsFit <- function(model = NULL, data = NULL,
                                          "mle", "map", "mcem", "saem"),
                            ghq.level = 1L,
                            model.mode = c("registered", "string"),
-                           se = TRUE, max.rounds = 100L,
+                           se = TRUE, max.rounds = 100L, factr = 1e7,
+                           restarts = 0L, restart.tol = 0.01,
                            dp = FALSE, dp.rounds = 50L, dp.lr = 0.05,
                            em.outer.iters = 15L, em.sample.schedule = 100L,
                            em.mstep.maxfun = 12L, em.seed = 20260824L,
                            newobj = "nolimits.prep",
-                           checks = TRUE, datasources = NULL) {
+                           checks = TRUE, evid.col = NULL, amt.col = NULL,
+                           rate.col = NULL, cmt.col = NULL, datasources = NULL) {
 
   ## 1a. client-side validation, all of it before any DSI call
   estimator <- match.arg(estimator)
@@ -175,8 +188,15 @@ ds.nolimitsFit <- function(model = NULL, data = NULL,
   .check_name(id.col, "id.col")
   .check_name(time.col, "time.col")
   .check_name(newobj, "newobj")
+  ev <- list(evid.col = evid.col, amt.col = amt.col, rate.col = rate.col,
+             cmt.col = cmt.col)
+  for (nm in names(ev)) if (!is.null(ev[[nm]])) .check_name(ev[[nm]], nm)
   ghq.level <- .check_count(ghq.level, "ghq.level", 1L, 9L)
   max.rounds <- .check_count(max.rounds, "max.rounds", 1L, 100000L)
+  restarts <- .check_count(restarts, "restarts", 0L, 100L)
+  if (!is.numeric(restart.tol) || length(restart.tol) != 1L || !is.finite(restart.tol) || restart.tol < 0) {
+    cli::cli_abort("{.arg restart.tol} must be a single non-negative number")
+  }
   se <- .check_flag(se, "se")
   checks <- .check_flag(checks, "checks")
   if (dp && se) {
@@ -222,6 +242,11 @@ ds.nolimitsFit <- function(model = NULL, data = NULL,
     call("nolimitsPrepDS", data, model, id.col, time.col)
   } else {
     call("nolimitsPrepStringDS", data, .ds_encode(model), id.col, time.col)
+  }
+  # Event columns are sent positionally and only when set, so the default call
+  # is unchanged.
+  if (!all(vapply(ev, is.null, logical(1)))) {
+    cally <- as.call(c(as.list(cally), unname(ev)))
   }
   # cally is always a call object, so use the explicit expression form: plain
   # datashield.assign() dispatches on the value's type and would misroute a call
@@ -361,14 +386,23 @@ ds.nolimitsFit <- function(model = NULL, data = NULL,
   } else {
     fed <- .fed_closure(theta0, s, newobj, estimator, ghq.level, sites,
                         function(cl) .agg(datasources, cl, "objective and gradient"))
-    # factr / pgtol pinned to the SciPy defaults the reference federated runs used.
-    opt <- stats::optim(
-      rep(0, p),
+    # factr defaults to, and pgtol is pinned to, the SciPy defaults the reference federated runs used.
+    run_optim <- function(z0) stats::optim(
+      z0,
       fn = function(z) fed$eval(z)$fn,
       gr = function(z) fed$eval(z)$gr,
       method = "L-BFGS-B",
-      control = list(maxit = max.rounds, factr = 1e7, pgtol = 1e-5)
+      control = list(maxit = max.rounds, factr = factr, pgtol = 1e-5)
     )
+    opt <- run_optim(rep(0, p))
+    n.restarts <- 0L
+    while (n.restarts < restarts) {
+      nxt <- run_optim(opt$par)
+      n.restarts <- n.restarts + 1L
+      gain <- opt$value - nxt$value
+      if (gain > 0) opt <- nxt
+      if (gain < restart.tol) break
+    }
 
     ## Final evaluation at the optimum; the memo makes this free whenever optim
     ## ended there, which it usually does. Done before the SE probes so the memo
@@ -383,6 +417,7 @@ ds.nolimitsFit <- function(model = NULL, data = NULL,
     per.site <- final$per.site
     converged <- identical(opt$convergence, 0L)
     fit.message <- if (is.null(opt$message)) NA_character_ else opt$message
+    if (restarts > 0L) fit.message <- paste0(fit.message, " (", n.restarts, " restarts)")
   }
   names(theta.t) <- par.names
   names(theta.nat) <- par.names
