@@ -1,8 +1,11 @@
-# dsNoLimitsClient 0.0.5.9000
+# dsNoLimitsClient 0.0.5.9001
 
 - `ds.nolimitsFit()` gains `evid.col`, `amt.col`, `rate.col` and `cmt.col` for
   NONMEM-style event tables. They are sent only when set, so the default call is
-  unchanged. Requires dsNoLimits >= 0.0.5.9001.
+  unchanged. Requires dsNoLimits >= 0.0.5.9001; the package version now matches it.
+
+# dsNoLimitsClient 0.0.5.9000
+
 - `ds.nolimitsFit()` gains `estimator = "mcem"` and `"saem"`: the sampling-based
   EM estimators, driven as a nested loop (a local stateful E-step per site each
   outer iteration, then a federated M-step). SAEM routes its closed-form update
