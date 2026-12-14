@@ -14,6 +14,9 @@ ds.nolimitsFit(
   model.mode = c("registered", "string"),
   se = TRUE,
   max.rounds = 100L,
+  factr = 1e+07,
+  restarts = 0L,
+  restart.tol = 0.01,
   dp = FALSE,
   dp.rounds = 50L,
   dp.lr = 0.05,
@@ -23,6 +26,10 @@ ds.nolimitsFit(
   em.seed = 20260824L,
   newobj = "nolimits.prep",
   checks = TRUE,
+  evid.col = NULL,
+  amt.col = NULL,
+  rate.col = NULL,
+  cmt.col = NULL,
   datasources = NULL
 )
 }
@@ -65,6 +72,17 @@ spending \code{outer.iters * 2 * dp.rounds} releases for \code{"mcem"} and
 
 \item{max.rounds}{the L-BFGS-B iteration cap.}
 
+\item{factr}{the L-BFGS-B relative-reduction tolerance in units of machine
+epsilon. Raise it (e.g. 1e9) when the objective carries numerical noise
+above \code{factr * .Machine$double.eps * |loglik|}, which otherwise ends the
+fit in a failed line search.}
+
+\item{restarts}{the number of L-BFGS-B restarts from the previous optimum. A
+restart drops the curvature memory, which moves a fit stalled on a flat
+ridge. Restarts stop once the objective improves by less than \code{restart.tol}.}
+
+\item{restart.tol}{the objective improvement below which restarts stop.}
+
 \item{dp}{\code{FALSE} (the default) for the exact fit; \code{TRUE} to fit against the
 servers' differentially private gradient releases. Requires the data owner
 to have permitted \code{nolimitsObjGradDpDS} and configured a budget ledger.
@@ -100,6 +118,10 @@ preparation round.}
 
 \item{checks}{\code{TRUE} (the default) to verify the server package version on
 every server before starting. Costs two requests per server.}
+
+\item{evid.col, amt.col, rate.col, cmt.col}{optional names of the EVID, AMT,
+RATE and CMT columns of a NONMEM-style event table, passed to the servers'
+\code{DataModel}. \code{NULL} (the default) for data without dosing events.}
 
 \item{datasources}{a list of \link[DSI:DSConnection-class]{DSI::DSConnection} objects obtained after
 login. If not specified the default set of connections is used: see

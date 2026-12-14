@@ -67,6 +67,8 @@ test_that("numeric and flag arguments are validated before any call", {
   expect_error(ds.nolimitsFit("m", data = "D", ghq.level = 1.5, datasources = conns), "ghq.level")
   expect_error(ds.nolimitsFit("m", data = "D", ghq.level = "1", datasources = conns), "ghq.level")
   expect_error(ds.nolimitsFit("m", data = "D", max.rounds = 0, datasources = conns), "max.rounds")
+  expect_error(ds.nolimitsFit("m", data = "D", restarts = -1, datasources = conns), "restarts")
+  expect_error(ds.nolimitsFit("m", data = "D", restart.tol = NA, datasources = conns), "restart.tol")
   expect_error(ds.nolimitsFit("m", data = "D", se = NA, datasources = conns), "se")
   expect_error(ds.nolimitsFit("m", data = "D", checks = "yes", datasources = conns), "checks")
 })
